@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Market Trial</title>
+<style>
+:root{color-scheme:dark;--page:#101514;--panel:#171e1b;--line:#2c3832;--text:#eef2ec;--muted:#a7b6ac;--green:#adf4a6;--gold:#e7c58b}
+*{box-sizing:border-box}body{margin:0;background:var(--page);color:var(--text);font:15px system-ui,sans-serif}main{max-width:1140px;margin:auto;padding:40px 24px 72px}header,.row,.controls,.legend{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}header{margin-bottom:25px}.brand{font-size:12px;font-weight:800;letter-spacing:.19em;text-transform:uppercase;color:var(--green)}h1{font-size:clamp(40px,7vw,72px);margin:8px 0 2px;letter-spacing:-.07em;line-height:1}h2{font-size:19px;margin:0 0 12px}p,.muted{color:var(--muted)}.pill,.card,section{border:1px solid var(--line);background:var(--panel);border-radius:15px}.pill{padding:8px 13px;color:var(--green);font-weight:650}.controls{justify-content:flex-start;margin:20px 0}button,a{font:inherit}button{background:var(--panel);border:1px solid var(--line);color:var(--text);padding:10px 17px;border-radius:8px;cursor:pointer}button.primary{background:var(--green);color:#162318;border-color:transparent;font-weight:750}button:disabled{opacity:.45;cursor:default}a{color:var(--green)}.metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:20px 0 14px}.card,section{padding:18px}.label{color:var(--muted);font-size:13px}.value{font-size:clamp(23px,3vw,38px);font-weight:700;letter-spacing:-.04em;margin-top:5px;font-variant-numeric:tabular-nums}section{margin:14px 0}.legend{justify-content:flex-start;font-size:13px}.legend b{color:var(--green)}.legend span{color:var(--gold)}.chart{height:215px;display:grid;place-items:center;background:repeating-linear-gradient(to bottom,transparent 0,transparent 52px,var(--line) 53px,transparent 54px);margin:12px 0}.chart svg{width:100%;height:100%;min-height:0}.scroll{overflow:auto}table{width:100%;border-collapse:collapse;white-space:nowrap;text-align:left}td,th{padding:12px 10px;border-bottom:1px solid var(--line)}th{color:var(--muted);font-size:12px;font-weight:600}tr:last-child td{border-bottom:0}.notice{color:var(--gold)}.small{font-size:13px}@media(max-width:640px){main{padding:22px 14px}.metrics{grid-template-columns:1fr 1fr}.card,section{padding:14px}.chart{height:155px}}
+</style>
+</head>
+<body><main>
+<header><div><div class="brand">Paper trading · 30 days</div><h1>Market Trial</h1><p>Current Alpaca market data. $100 in simulated cash.</p></div><span class="pill" id="status">Connecting</span></header>
+<div class="controls"><button class="primary" id="start">Start 30-day trial</button><button id="pause">Pause trading</button><button id="scan">Scan now</button></div>
+<p class="notice" id="notice" role="status"></p><p class="small" id="details"></p>
+<div class="metrics"><div class="card"><div class="label">Portfolio value</div><div class="value" id="equity">—</div></div><div class="card"><div class="label">Trial return</div><div class="value" id="return">—</div></div><div class="card"><div class="label">Available cash</div><div class="value" id="cash">—</div></div><div class="card"><div class="label">Open positions</div><div class="value" id="count">—</div></div></div>
+<section><div class="row"><h2>Performance</h2><div class="legend"><b>Portfolio</b><span>SPY benchmark</span></div></div><div id="chart" class="chart"></div><div class="muted small" id="comparison"></div></section>
+<section><h2>Market research</h2><p class="small">Hourly trend and RSI generate a bullish or neutral signal. Prices come from completed one-minute bars.</p><div class="scroll"><table><thead><tr><th>Symbol</th><th>Last price</th><th>EMA 20</th><th>RSI 14</th><th>Signal / feed status</th><th>Bar time</th></tr></thead><tbody id="market"></tbody></table></div></section>
+<section><h2>Open positions</h2><div class="scroll"><table><thead><tr><th>Symbol</th><th>Value</th><th>Entry fill</th><th>Target</th><th>Stop trigger</th></tr></thead><tbody id="positions"></tbody></table></div></section>
+<section><div class="row"><h2>Trade journal</h2><a href="/journal.csv" download="journal.csv">Download CSV</a></div><div class="scroll"><table><thead><tr><th>Time</th><th>Trade</th><th>Symbol</th><th>Amount</th><th>Fill price</th><th>Reason</th></tr></thead><tbody id="fills"></tbody></table></div></section>
+</main>
+<script>
+const el = id => document.getElementById(id);
+const dollars = new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'});
+const money = x => x == null ? '—' : dollars.format(x);
+const number = x => x == null ? '—' : x.toFixed(1);
+const date = x => x ? new Date(x).toLocaleString() : '—';
+let token, busy = false;
+function rows(id, items, empty, columns) {
+  const body = el(id);
+  body.replaceChildren();
+  if (!items.length) {
+    const cell = body.insertRow().insertCell();
+    cell.colSpan = columns;
+    cell.textContent = empty;
+    return;
+  }
+  for (const item of items) {
+    const row = body.insertRow();
+    for (const value of item) row.insertCell().textContent = value;
+  }
+}
+function chart(points) {
+  const container = el('chart');
+  container.replaceChildren();
+  if (points.length < 2) {
+    container.textContent = 'Performance appears after two trial scans.';
+    return;
+  }
+  const values = points.flatMap(p => [p.equity, p.spy]).filter(v => v != null);
+  const low = values.reduce((a,b)=>Math.min(a,b), 100)-.1;
+  const high = values.reduce((a,b)=>Math.max(a,b), 100)+.1;
+  const start = Date.parse(points[0].time);
+  const duration = Math.max(1, Date.parse(points.at(-1).time)-start);
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns,'svg');
+  svg.setAttribute('viewBox','0 0 1000 200');
+  svg.setAttribute('preserveAspectRatio','none');
+  svg.setAttribute('role','img');
+  svg.setAttribute('aria-label','Simulated portfolio and SPY benchmark over time');
+  for (const [field,color] of [['spy','#e7c58b'],['equity','#adf4a6']]) {
+    const line = document.createElementNS(ns,'polyline');
+    line.setAttribute('points',points.filter(p => p[field] != null).map(p =>
+      [5+990*(Date.parse(p.time)-start)/duration, 190-180*(p[field]-low)/(high-low)].join(',')).join(' '));
+    line.setAttribute('fill','none');
+    line.setAttribute('stroke',color);
+    line.setAttribute('stroke-width','2');
+    line.setAttribute('vector-effect','non-scaling-stroke');
+    svg.append(line);
+  }
+  container.append(svg);
+}
+async function refresh() {
+  const response = await fetch('/api/state');
+  if (!response.ok) throw Error('Dashboard connection failed.');
+  const s = await response.json();
+  token = s.token;
+  const completed = s.end && Date.parse(s.end) <= Date.now();
+  el('status').textContent = completed ? 'Trial complete' : s.enabled ? 'Running' : s.started ? 'Paused' : 'Ready to configure';
+  el('start').textContent = s.started ? 'Resume trading' : 'Start 30-day trial';
+  el('start').disabled = busy || s.enabled || completed || !s.stock_setup;
+  el('pause').disabled = busy || !s.enabled || completed;
+  el('scan').disabled = busy;
+  el('details').textContent = [
+    s.stock_setup ? 'Alpaca stock keys configured' : 'Alpaca paper API keys required for stocks',
+    s.email_setup ? 'Email: '+s.email : 'Email setup required',
+    'Last scan '+date(s.scan), s.end ? 'Trial ends '+date(s.end) : ''
+  ].filter(Boolean).join(' · ');
+  el('cash').textContent = money(s.cash);
+  el('equity').textContent = money(s.equity);
+  el('return').textContent = (s.equity-100).toFixed(2)+'%';
+  el('count').textContent = Object.keys(s.positions).length+' / 4';
+  const spy = s.points.at(-1)?.spy;
+  el('comparison').textContent = spy == null ? 'SPY comparison begins at the first fresh stock price during the trial.' :
+    'SPY return '+(spy-100).toFixed(2)+'% · Portfolio minus SPY '+(s.equity-spy).toFixed(2)+' percentage points';
+  chart(s.points);
+  rows('market',['SPY','QQQ','NVDA','AAPL','BTC/USD','ETH/USD'].map(symbol=>{
+    const q=s.market[symbol];
+    return [symbol,money(q?.price),money(q?.ema),number(q?.rsi),s.errors[symbol] || q?.signal || 'Awaiting scan',date(q?.timestamp)];
+  }));
+  rows('positions',Object.entries(s.positions).map(([symbol,p])=>
+    [symbol,money(s.market[symbol].price*p.qty),money(p.entry),money(p.entry*1.06),money(p.entry*.97)]),'No open positions.',5);
+  rows('fills',s.fills.slice(-50).reverse().map(f=>
+    [date(f.time),f.side,f.symbol,money(f.amount),money(f.price),f.reason]),'No simulated fills yet.',6);
+}
+for (const id of ['start','pause','scan']) el(id).onclick = async () => {
+  if (busy || !token) return;
+  busy=true;
+  for (const button of document.querySelectorAll('button')) button.disabled=true;
+  el('notice').textContent=id==='scan' ? 'Fetching current Alpaca data…' : '';
+  try {
+    const result=await fetch('/api/'+id,{method:'POST',headers:{'X-Dashboard-Token':token}});
+    if(!result.ok) throw Error((await result.json()).error || 'The request failed.');
+    el('notice').textContent='';
+  } catch (error) { el('notice').textContent=error.message; }
+  finally { busy=false; refresh().catch(showError); }
+};
+function showError(error){el('notice').textContent=error.message;}
+refresh().catch(showError);
+setInterval(()=>refresh().catch(showError),15000);
+</script></body></html>
