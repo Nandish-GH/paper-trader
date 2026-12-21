@@ -1,0 +1,41 @@
+name: Paper trial
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Trial control
+        required: true
+        type: choice
+        default: check
+        options: [check, start, pause, scan]
+permissions:
+  contents: write
+concurrency:
+  group: paper-trial
+  cancel-in-progress: false
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+      - name: Update paper trial
+        env:
+          MODE: ${{ inputs.mode || 'scan' }}
+          ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
+          EMAIL_TO: ${{ secrets.EMAIL_TO }}
+        run: python3 cloud_run.py "$MODE"
+      - name: Persist trial state
+        run: |
+          if [ -f state.json ]; then
+            git add -f -- state.json
+            if ! git diff --cached --quiet; then
+              git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Update simulated trial state'
+              git push origin "HEAD:${GITHUB_REF_NAME}"
+            fi
+          fi
