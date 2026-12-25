@@ -44,8 +44,11 @@ try {
   el('drawdown').textContent = pct(data.drawdown);
   el('fills').textContent = data.fills;
   const status = !data.end ? 'Awaiting trial' : Date.parse(data.end) <= Date.now() ? 'Trial ended' :
-    !data.enabled ? 'Paused' : Date.now() - Date.parse(data.last_scan) > 75 * 60000 ? 'Scan overdue' : 'Active';
-  el('status').textContent = status + (data.last_scan ? ' · Last scan ' + formatDate(data.last_scan) : '');
+    !data.enabled ? 'Paused' : Date.now() - Date.parse(data.last_scan) > 75 * 60000 ? 'Scan overdue' :
+    data.feed_health === 'healthy' ? 'Active' : data.feed_health === 'degraded' ? 'Some feeds delayed' :
+    data.feed_health === 'unavailable' ? 'Market data unavailable' : 'Feed status unverified';
+  el('status').textContent = status + (data.last_scan ? ' · Last scan ' + formatDate(data.last_scan) : '') +
+    (data.last_data_refresh ? ' · Last fresh data ' + formatDate(data.last_data_refresh) : '');
   if (data.ranked_entries_since) el('upgrade').textContent = 'Ranked entries began ' + formatDate(data.ranked_entries_since);
   draw(data.points);
   window.addEventListener('resize', () => draw(data.points));

@@ -19,6 +19,7 @@ if (ROOT / '.env').exists():
         if sep and key and not key.startswith('#'):
             os.environ.setdefault(key, value.strip())
 
+ORIGINAL_STOCKS = ('SPY', 'QQQ', 'NVDA', 'AAPL')
 STOCKS = ('SPY', 'QQQ', 'IWM', 'DIA', 'VTI', 'NVDA', 'AAPL', 'MSFT', 'AMZN',
           'GOOGL', 'META', 'AVGO', 'JPM', 'BAC', 'V', 'MA', 'UNH', 'JNJ', 'LLY',
           'XOM', 'CVX', 'CAT', 'GE', 'WMT', 'COST', 'HD', 'PG', 'KO', 'XLU', 'XLRE')
@@ -148,22 +149,37 @@ def scan(state):
     if state['end'] and moment >= time_of(state['end']):
         state['enabled'] = False
         return
-    state['scan'] = moment.isoformat()
-    state['errors'] = {}
-    local = moment.astimezone(NY)
-    regular_hours = local.weekday() < 5 and (9, 31) <= (local.hour, local.minute) < (16, 0)
-    new, candidates = [], []
-    state['ranked_candidates'] = []
-    if state['enabled']:
-        state.setdefault('ranked_entries_since', moment.isoformat())
-    hourly, minute = {}, {}
-    for group in ([STOCKS, CRYPTO] if regular_hours else [CRYPTO]):
+    hourly, minute, errors = {}, {}, {}
+    for group in ([STOCKS, CRYPTO] if stock_session(moment) else [CRYPTO]):
         try:
             hourly.update(histories(group, '1Hour', moment - timedelta(days=16)))
             minute.update(histories(group, '1Min', moment - timedelta(minutes=12)))
         except (OSError, ValueError, KeyError) as error:
-            state['errors'].update(dict.fromkeys(group, str(error)[:160]))
-    for symbol in (*STOCKS, *CRYPTO):
+            errors.update(dict.fromkeys(group, str(error)[:160]))
+    new = evaluate_scan(state, moment, hourly, minute, errors)
+    save(state)
+    if new:
+        state['email'] = email(new)
+
+def stock_session(moment):
+    local = moment.astimezone(NY)
+    return local.weekday() < 5 and (9, 31) <= (local.hour, local.minute) < (16, 0)
+
+def evaluate_scan(state, moment, hourly, minute, errors=None, *, stocks=STOCKS, ranked=True):
+    """Apply one paper scan to the supplied state and bars without network or file I/O."""
+    if state['end'] and moment >= time_of(state['end']):
+        state['enabled'] = False
+        return []
+    state['scan'] = moment.isoformat()
+    state['errors'] = dict(errors or {})
+    local = moment.astimezone(NY)
+    regular_hours = stock_session(moment)
+    new, candidates = [], []
+    fresh = 0
+    state['ranked_candidates'] = []
+    if state['enabled'] and ranked:
+        state.setdefault('ranked_entries_since', moment.isoformat())
+    for symbol in (*stocks, *CRYPTO):
         crypto = symbol in CRYPTO
         if not crypto and not regular_hours:
             state['errors'][symbol] = 'Outside regular US market hours'
@@ -175,7 +191,6 @@ def scan(state):
         except (OSError, ValueError, KeyError) as err:
             state['errors'][symbol] = str(err)[:160]
             continue
-        state['market'][symbol] = quote
         if not crypto:
             bar_local = time_of(quote['timestamp']).astimezone(NY)
             if (bar_local.hour, bar_local.minute) < (9, 30):
@@ -184,6 +199,8 @@ def scan(state):
         if moment - time_of(quote['timestamp']) > timedelta(minutes=6):
             state['errors'][symbol] = 'Waiting for fresh market data'
             continue
+        state['market'][symbol] = quote
+        fresh += 1
         if not state['enabled']:
             continue
         price = quote['price']
@@ -209,7 +226,9 @@ def scan(state):
         if quote['actionable']:
             score = quote['score'] - (CRYPTO_FEE * 2 * 100 if crypto else 0)
             candidates.append((score, symbol, quote))
-    for score, symbol, quote in sorted(candidates, key=lambda item: (-item[0], item[1])):
+    if ranked:
+        candidates.sort(key=lambda item: (-item[0], item[1]))
+    for score, symbol, quote in candidates:
         candidate = dict(symbol=symbol, score=round(score, 3), decision='Position limit')
         state['ranked_candidates'].append(candidate)
         price = quote['price']
@@ -225,14 +244,16 @@ def scan(state):
                                                   entry=fill_price, date=local.date().isoformat())
                 new.append(record(state, symbol, 'BUY', fill_price, budget,
                                   f"Hourly close above EMA20. RSI14 {quote['rsi']:.1f}.", moment))
-    if state['enabled']:
+    if fresh:
+        state['last_data_refresh'] = moment.isoformat()
+    expected = len(CRYPTO) + (len(stocks) if regular_hours else 0)
+    state['feed_health'] = 'healthy' if fresh == expected else 'degraded' if fresh else 'unavailable'
+    if state['enabled'] and fresh:
         benchmark = state['benchmark']
         state['points'].append(dict(time=moment.isoformat(), equity=round(equity(state), 4),
                                     spy=round(100 * state['market']['SPY']['price'] / benchmark, 4)
                                     if benchmark else None))
-    save(state)
-    if new:
-        state['email'] = email(new)
+    return new
 
 def worker():
     while not threading.Event().wait(60):

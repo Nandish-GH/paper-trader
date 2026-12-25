@@ -17,3 +17,13 @@ Use standard GitHub-hosted Linux runners and stay within the account's included 
 Create a separate public repository initialized with a README. Set its **Settings → Pages** source to **Deploy from a branch**, using the default branch and root folder. In the private bot repository, add an Actions variable named `PAGES_REPOSITORY` with the public repository's `owner/name`. Add an Actions secret named `PAGES_PUBLISH_TOKEN` using a fine-grained GitHub token scoped to that public repository with **Contents: Read and write**. Keep the scheduler token separate.
 
 After the next successful scan, check its **Publish public dashboard snapshot** step and the public repository's Pages deployment. Only the static page and an allowlisted aggregate summary are published. The private trading state is saved first. Drawdown uses the observed scan marks, and the benchmark may retain its last mark outside US market hours.
+
+## Historical replay
+
+Supply an offline JSON file with two objects, `hourly` and `minute`, each mapping symbols to arrays of Alpaca-style bars with `t` (ISO timestamp with offset) and `c` (close). Include 16 days of hourly warm-up history and minute bars over the replay window. The replay uses completed bars, the same simulated fills and costs as the cloud bot, and the regular-session time gate.
+
+```sh
+python3 replay.py bars.json --start 2026-10-01T14:00:00Z --end 2026-11-01T00:00:00Z
+```
+
+Choose the opening timeslot to match your real scan cadence. The three variants compare watchlist size and ranking with shared execution rules. Their results include data gap counts and a checksum of the exact input. Run the same command on a later, untouched period before drawing conclusions. Replay reads only the file you give it and never writes the running trial state.

@@ -50,3 +50,7 @@ with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as report:
         for candidate in state['ranked_candidates']:
             print(f"- {candidate['symbol']} ({candidate['score']:+.3f}): "
                   f"{candidate['decision']}", file=report)
+
+    if state.get('feed_health'):
+        print(f'- Feed status: {state["feed_health"]}', file=report)
+        print(f'- Last fresh data: {state.get("last_data_refresh") or "Pending"}', file=report)
