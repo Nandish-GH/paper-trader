@@ -11,3 +11,9 @@ GitHub checks the market once per hour at minute 17. Scheduled jobs can be delay
 For optional fill emails, add `RESEND_API_KEY`, `EMAIL_FROM`, and `EMAIL_TO` as GitHub Actions secrets.
 
 Use standard GitHub-hosted Linux runners and stay within the account's included Actions allowance. Check usage in **Settings → Billing and licensing**. After the trial, disable the workflow from its Actions page to stop hourly jobs.
+
+## Optional public performance dashboard
+
+Create a separate public repository initialized with a README. Set its **Settings → Pages** source to **Deploy from a branch**, using the default branch and root folder. In the private bot repository, add an Actions variable named `PAGES_REPOSITORY` with the public repository's `owner/name`. Add an Actions secret named `PAGES_PUBLISH_TOKEN` using a fine-grained GitHub token scoped to that public repository with **Contents: Read and write**. Keep the scheduler token separate.
+
+After the next successful scan, check its **Publish public dashboard snapshot** step and the public repository's Pages deployment. Only the static page and an allowlisted aggregate summary are published. The private trading state is saved first. Drawdown uses the observed scan marks, and the benchmark may retain its last mark outside US market hours.

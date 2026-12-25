@@ -39,3 +39,23 @@ jobs:
               git push origin "HEAD:${GITHUB_REF_NAME}"
             fi
           fi
+      - name: Publish public dashboard snapshot
+        if: ${{ vars.PAGES_REPOSITORY != '' && inputs.mode != 'check' }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.PAGES_PUBLISH_TOKEN }}
+          PAGES_REPOSITORY: ${{ vars.PAGES_REPOSITORY }}
+        run: |
+          if [ ! -f state.json ]; then exit 0; fi
+          if [ -z "$GH_TOKEN" ]; then echo "Missing PAGES_PUBLISH_TOKEN"; exit 1; fi
+          python3 export_dashboard.py
+          gh auth setup-git
+          git clone --depth 1 "https://github.com/${PAGES_REPOSITORY}.git" "$RUNNER_TEMP/paper-pages"
+          cp dashboard/index.html dashboard/summary.json "$RUNNER_TEMP/paper-pages/"
+          cd "$RUNNER_TEMP/paper-pages"
+          touch .nojekyll
+          git add -- index.html summary.json .nojekyll
+          if ! git diff --cached --quiet; then
+            git -c user.name='Paper Trial' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Publish paper trial summary'
+            git push
+          fi

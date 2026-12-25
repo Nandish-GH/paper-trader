@@ -19,7 +19,9 @@ if (ROOT / '.env').exists():
         if sep and key and not key.startswith('#'):
             os.environ.setdefault(key, value.strip())
 
-STOCKS = ('SPY', 'QQQ', 'NVDA', 'AAPL')
+STOCKS = ('SPY', 'QQQ', 'IWM', 'DIA', 'VTI', 'NVDA', 'AAPL', 'MSFT', 'AMZN',
+          'GOOGL', 'META', 'AVGO', 'JPM', 'BAC', 'V', 'MA', 'UNH', 'JNJ', 'LLY',
+          'XOM', 'CVX', 'CAT', 'GE', 'WMT', 'COST', 'HD', 'PG', 'KO', 'XLU', 'XLRE')
 CRYPTO = ('BTC/USD', 'ETH/USD')
 NY = ZoneInfo('America/New_York')
 STATE = ROOT / 'state.json'
@@ -35,9 +37,12 @@ def time_of(value):
     return datetime.fromisoformat(value.replace('Z', '+00:00'))
 
 def history(symbol, timeframe, start):
-    crypto = symbol in CRYPTO
+    return histories((symbol,), timeframe, start).get(symbol, [])
+
+def histories(symbols, timeframe, start):
+    crypto = symbols[0] in CRYPTO
     endpoint = 'v1beta3/crypto/us/bars' if crypto else 'v2/stocks/bars'
-    query = dict(symbols=symbol, timeframe=timeframe, start=start.isoformat(), limit=1000)
+    query = dict(symbols=','.join(symbols), timeframe=timeframe, start=start.isoformat(), limit=10000)
     headers = {}
     if not crypto:
         key, secret = os.getenv('ALPACA_API_KEY'), os.getenv('ALPACA_SECRET_KEY')
@@ -45,10 +50,18 @@ def history(symbol, timeframe, start):
             raise ValueError('Alpaca paper data keys required for stocks')
         headers = {'APCA-API-KEY-ID': key, 'APCA-API-SECRET-KEY': secret}
         query.update(feed='iex', adjustment='split')
-    with urlopen(Request(f'https://data.alpaca.markets/{endpoint}?{urlencode(query)}',
-                         headers=headers), timeout=8) as response:
-        return sorted((json.load(response).get("bars") or {}).get(symbol) or [],
-                      key=lambda bar: bar["t"])
+    result = {symbol: [] for symbol in symbols}
+    while True:
+        request = Request(f'https://data.alpaca.markets/{endpoint}?{urlencode(query)}',
+                          headers=headers)
+        with urlopen(request, timeout=8) as response:
+            page = json.load(response)
+        for symbol, bars in (page.get('bars') or {}).items():
+            result[symbol].extend(bars)
+        token = page.get('next_page_token')
+        if not token:
+            return result
+        query['page_token'] = token
 
 def ema(values, period):
     result = values[0]
@@ -101,14 +114,11 @@ def email(fills):
     except OSError:
         return 'Delivery request failed'
 
-def analyze(symbol, moment):
-    started = moment - timedelta(days=16)
-    hourly = history(symbol, '1Hour', started)
+def analyze(hourly, minute, moment):
     closed = [bar for bar in hourly if time_of(bar['t']) + timedelta(hours=1) <= moment]
     prices = [float(bar['c']) for bar in closed]
     if len(prices) < 30 or any(not math.isfinite(p) or p <= 0 for p in prices):
         raise ValueError('Insufficient valid history')
-    minute = history(symbol, '1Min', moment - timedelta(minutes=12))
     minute = [b for b in minute if time_of(b['t']) + timedelta(minutes=1) <= moment]
     if not minute:
         raise ValueError('No recent completed minute bar')
@@ -119,7 +129,11 @@ def analyze(symbol, moment):
     trend, momentum = ema(prices, 20), rsi(prices)
     bullish = prices[-1] > trend and 50 <= momentum <= 65
     fresh_signal = moment - time_of(closed[-1]['t']) <= timedelta(hours=2, minutes=15)
-    return dict(price=price, timestamp=current['t'], bar=closed[-1]['t'],
+    returns = [right / left - 1 for left, right in zip(prices[-21:-1], prices[-20:])]
+    volatility = math.sqrt(sum(value ** 2 for value in returns) / len(returns))
+    score = (prices[-1] / trend - 1) / max(volatility, .002)
+    score += (momentum - 50) / 30
+    return dict(score=score, price=price, timestamp=current['t'], bar=closed[-1]['t'],
                 ema=trend, rsi=momentum, signal='Bullish' if bullish else 'Neutral',
                 actionable=bullish and fresh_signal)
 
@@ -138,14 +152,26 @@ def scan(state):
     state['errors'] = {}
     local = moment.astimezone(NY)
     regular_hours = local.weekday() < 5 and (9, 31) <= (local.hour, local.minute) < (16, 0)
-    new = []
+    new, candidates = [], []
+    state['ranked_candidates'] = []
+    if state['enabled']:
+        state.setdefault('ranked_entries_since', moment.isoformat())
+    hourly, minute = {}, {}
+    for group in ([STOCKS, CRYPTO] if regular_hours else [CRYPTO]):
+        try:
+            hourly.update(histories(group, '1Hour', moment - timedelta(days=16)))
+            minute.update(histories(group, '1Min', moment - timedelta(minutes=12)))
+        except (OSError, ValueError, KeyError) as error:
+            state['errors'].update(dict.fromkeys(group, str(error)[:160]))
     for symbol in (*STOCKS, *CRYPTO):
         crypto = symbol in CRYPTO
         if not crypto and not regular_hours:
             state['errors'][symbol] = 'Outside regular US market hours'
             continue
+        if symbol in state['errors']:
+            continue
         try:
-            quote = analyze(symbol, moment)
+            quote = analyze(hourly[symbol], minute[symbol], moment)
         except (OSError, ValueError, KeyError) as err:
             state['errors'][symbol] = str(err)[:160]
             continue
@@ -180,9 +206,19 @@ def scan(state):
         last_fill = next((row for row in reversed(state['fills']) if row['symbol'] == symbol), None)
         if last_fill and time_of(last_fill['time']) >= time_of(quote['bar']):
             continue
-        if quote['actionable'] and len(state['positions']) < 4:
+        if quote['actionable']:
+            score = quote['score'] - (CRYPTO_FEE * 2 * 100 if crypto else 0)
+            candidates.append((score, symbol, quote))
+    for score, symbol, quote in sorted(candidates, key=lambda item: (-item[0], item[1])):
+        candidate = dict(symbol=symbol, score=round(score, 3), decision='Position limit')
+        state['ranked_candidates'].append(candidate)
+        price = quote['price']
+        fee = CRYPTO_FEE if symbol in CRYPTO else 0
+        if len(state['positions']) < 4:
+            candidate['decision'] = 'Insufficient budget'
             budget = math.floor(min(10, equity(state) * .1, state['cash']) * 100) / 100
             if budget >= 1:
+                candidate['decision'] = 'Bought'
                 fill_price = price * (1 + SLIPPAGE)
                 state['cash'] -= budget
                 state['positions'][symbol] = dict(qty=budget / (fill_price * (1 + fee)),

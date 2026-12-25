@@ -45,3 +45,8 @@ with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as report:
         print(f'- SPY benchmark return: {state["points"][-1]["spy"] - 100:+.2f}%', file=report)
     for symbol, message in state['errors'].items():
         print(f'- {symbol}: {message}', file=report)
+    if mode in ('start', 'scan') and state.get('ranked_candidates'):
+        print('\n### Ranked entry candidates\n', file=report)
+        for candidate in state['ranked_candidates']:
+            print(f"- {candidate['symbol']} ({candidate['score']:+.3f}): "
+                  f"{candidate['decision']}", file=report)
