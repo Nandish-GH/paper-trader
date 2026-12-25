@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Market Trial</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101614;color:#edf4ee;font:16px system-ui}main{max-width:880px;margin:auto;padding:32px 18px}h1{font-size:clamp(40px,8vw,72px);letter-spacing:-.065em;margin:0}p{color:#aebeb3}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px;margin:25px 0}.card,section{border:1px solid #304039;border-radius:12px;padding:15px;background:#18211d}.card strong{display:block;font-size:29px;margin-top:4px}canvas{display:block;width:100%;height:260px}small{color:#aebeb3}.green{color:#aff5b0}.gold{color:#f2c280}
+</style>
+<main><h1>Market Trial</h1><p>$100 simulated portfolio · 30-day paper trading trial</p>
+<p id="status" role="status">Loading trial summary…</p>
+<div class="grid"><div class="card">Portfolio<strong id="portfolio">—</strong></div><div class="card">Return<strong id="returns">—</strong></div><div class="card">SPY<strong id="spy">—</strong></div><div class="card">Max drawdown<strong id="drawdown">—</strong></div><div class="card">Simulated fills<strong id="fills">—</strong></div></div>
+<section><h2>Performance</h2><p><span class="green">Portfolio</span> · <span class="gold">SPY</span></p><canvas id="chart" role="img" aria-label="Paper portfolio and SPY returns over time"></canvas><small id="upgrade"></small></section>
+</main>
+<script type="module">
+const el = id => document.getElementById(id);
+const formatDate = value => new Date(value).toLocaleString();
+const pct = value => value == null ? '—' : value.toFixed(2) + '%';
+function draw(points) {
+  const canvas = el('chart');
+  canvas.width = canvas.clientWidth;
+  canvas.height = canvas.clientHeight;
+  const ctx = canvas.getContext('2d');
+  const values = points.flatMap(p => [p.portfolio, p.spy]).filter(Number.isFinite);
+  const min = Math.min(0, ...values) - .05;
+  const max = Math.max(0, ...values) + .05;
+  const first = Date.parse(points[0]?.time), span = Math.max(1, Date.parse(points.at(-1)?.time) - first);
+  for (const [key, color] of [['portfolio', '#aff5b0'], ['spy', '#f2c280']]) {
+    ctx.beginPath();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2;
+    for (const row of points) {
+      if (row[key] != null) ctx.lineTo(6 + (Date.parse(row.time) - first) / span * (canvas.width - 12),
+        6 + (max - row[key]) / (max - min) * (canvas.height - 12));
+    }
+    ctx.stroke();
+  }
+}
+try {
+  const response = await fetch('./summary.json', {cache:'no-store'});
+  if (!response.ok) throw Error();
+  const data = await response.json();
+  const latest = data.points.at(-1);
+  if (latest) el('portfolio').textContent = '$' + (100 + latest.portfolio).toFixed(2);
+  el('returns').textContent = pct(latest?.portfolio);
+  el('spy').textContent = pct(latest?.spy);
+  el('drawdown').textContent = pct(data.drawdown);
+  el('fills').textContent = data.fills;
+  const status = !data.end ? 'Awaiting trial' : Date.parse(data.end) <= Date.now() ? 'Trial ended' :
+    !data.enabled ? 'Paused' : Date.now() - Date.parse(data.last_scan) > 75 * 60000 ? 'Scan overdue' : 'Active';
+  el('status').textContent = status + (data.last_scan ? ' · Last scan ' + formatDate(data.last_scan) : '');
+  if (data.ranked_entries_since) el('upgrade').textContent = 'Ranked entries began ' + formatDate(data.ranked_entries_since);
+  draw(data.points);
+  window.addEventListener('resize', () => draw(data.points));
+} catch {
+  el('status').textContent = 'Awaiting a published trial summary.';
+}
+</script></html>
