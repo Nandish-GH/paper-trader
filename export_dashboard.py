@@ -12,6 +12,7 @@ for row in state["points"]:
     points.append(dict(time=row["time"], portfolio=round(equity - 100, 2),
                        spy=None if row["spy"] is None else round(row["spy"] - 100, 2)))
 summary = dict(points=points, last_scan=state["scan"], end=state["end"],
+               last_data_refresh=state.get("last_data_refresh"), feed_health=state.get("feed_health"),
                enabled=state["enabled"], fills=len(state["fills"]),
                drawdown=round(drawdown, 2), ranked_entries_since=state.get("ranked_entries_since"))
 Path("dashboard/summary.json").write_text(json.dumps(summary, allow_nan=False) + "\n")
